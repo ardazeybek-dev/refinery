@@ -1,3 +1,5 @@
+import binascii
+
 from .. import TestUnitBase
 from ..compression import KADATH1, KADATH2
 
@@ -79,6 +81,27 @@ class TestUUEncDecoder(TestUnitBase):
         for k in (1, 2, 3, 5, 12, 54, 67, 77, 212, 23543):
             b = self.generate_random_buffer(k)
             self.assertEqual(b, b | -u | u | bytes)
+
+    def test_variants_of_zero(self):
+        data = bytes(range(256)) + bytes(50)
+        body = b''.join(binascii.b2a_uu(data[k:k + 45]) for k in range(0, len(data), 45))
+        spaces = b'begin 644 test.bin\n' + body + b' \nend\n'
+        stripped = b'\n'.join(line.rstrip() for line in spaces.splitlines())
+        for test in (spaces, stripped, spaces.replace(b' \n', b'`\n'), spaces.replace(b'\n', b'\r\n')):
+            result, = test | self.load() | [...]
+            self.assertEqual(result, data)
+            self.assertEqual(result['path'], 'test.bin')
+
+    def test_text_before_the_header(self):
+        data = b'Subject: Greetings\n\nHello!\n\n' + _uuencoded(b'-') + b'\nRegards\n'
+        self.assertEqual(data | self.load() | bytes, _uuencoded(b'-') | self.load() | bytes)
+
+    def test_truncated_data(self):
+        test = binascii.b2a_uu(b'binary refinery').rstrip()
+        for cut, goal in ((0, b'binary refinery'), (4, b'binary refin'), (2, b'binary refine')):
+            data = b'begin 666 -\n' + test[:len(test) - cut]
+            unit = self.load(lenient=True)
+            self.assertEqual(data | unit | bytes, goal)
 
     def test_reports_the_encoded_name(self):
         result, = _uuencoded(b'greeting.txt') | self.load() | [...]

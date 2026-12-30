@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import binascii
 import itertools
 import pathlib
 import re
@@ -17,39 +18,35 @@ class uuenc(Unit):
     """
     def process(self, data):
         header = re.search(
-            B'^begin ([0-7]{3}) (.*?)$', data, flags=re.M)
+            B'^begin ([0-7]{3}) (.*?)\\r?$', data, flags=re.M)
         if header is None:
             raise ValueError('invalid uu header')
         output = bytearray()
-        view = memoryview(data)
-        breaks = [m.end() for m in iter(re.finditer(B'^', data, flags=re.M))]
+        lines = data[header.end():].splitlines()
         eol = False
-        for k, br in enumerate(itertools.islice(breaks, 1, None)):
-            if eol and view[br:br + 3] == b'end':
+        k = 0
+        for k, line in enumerate(itertools.islice(lines, 1, None)):
+            if eol and line[:3] == b'end':
                 path = header[2]
                 if path != B'-':
                     output = self.labelled(output, **{MV.PATH: path})
                 return output
-            count = view[br] - 0x20
+            # A space encodes zero, and trailing spaces may have been stripped.
+            count = line[0] - 0x20 if line else 0
             if count not in range(0x41):
-                raise ValueError(F'Invalid length encoding 0x{view[br]:02X} in line {k}.')
+                raise ValueError(F'Invalid length encoding 0x{line[0]:02X} in line {k}.')
             count %= 0x40
-            cursor = len(output)
-            q, r = divmod(count, 3)
-            q += int(bool(r))
-            end = br + 1 + q * 4
-            for b in range(br + 1, end, 4):
-                chunk = 0
-                for j in range(4):
-                    character = view[b + j]
-                    if character not in range(0x21, 0x61):
-                        raise ValueError(F'Invalid character 0x{character:02X} in line {k}.')
-                    chunk = ((character - 0x20) % 0x40) | (chunk << 6)
-                output.extend(chunk.to_bytes(3, 'big'))
-            del output[cursor + count:]
             eol = count == 0
-            if len(output) < cursor + count:
+            if eol:
+                continue
+            size = 1 + 4 * ((count + 2) // 3)
+            if len(line) < size and k + 2 == len(lines):
+                output.extend(binascii.a2b_uu(line)[:(len(line) - 1) * 3 // 4])
                 break
+            try:
+                output.extend(binascii.a2b_uu(line[:size]))
+            except binascii.Error as error:
+                raise ValueError(F'{error} in line {k}.') from error
         raise RefineryPartialResult(F'Data truncated in line {k}', output)
 
     def reverse(self, data):
