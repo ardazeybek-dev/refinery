@@ -25,6 +25,16 @@ class TestHTTPRequest(TestUnitBase):
         test = data | self.load() | {'name': str}
         self.assertDictEqual(test, goal)
 
+    def test_get_query(self):
+        data = B'GET /test?one=binary&two=the%20refinery&empty= HTTP/1.1\r\nHost: example.com\r\n\r\n'
+        goal = {'one': 'binary', 'two': 'the refinery', 'empty': ''}
+        test = data | self.load() | {'name': str}
+        self.assertDictEqual(test, goal)
+
+    def test_get_without_query(self):
+        data = B'GET /test HTTP/1.1\r\nHost: example.com\r\n\r\n'
+        self.assertListEqual(data | self.load() | [bytes], [])
+
     def test_multipart(self):
         data = B'\r\n'.join([
             B'POST /test HTTP/1.1',
